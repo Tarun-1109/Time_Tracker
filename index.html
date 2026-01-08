@@ -14,8 +14,515 @@
     <div id="root"></div>
     
     <script type="text/babel">
-        // Copy the ENTIRE React component code from the artifact here
-        // (I'll provide this in the next message due to length)
+        import React, { useState, useEffect, useRef } from 'react';
+import { Play, Pause, Trash2, Clock, Filter, Download, User, Moon, Sun, ListTodo, CheckSquare, Square, Edit2, Save, X, Bell, AlertCircle, RotateCcw, XCircle, Calendar } from 'lucide-react';
+import { BarChart, Bar, PieChart as RePieChart, Pie, Cell, LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar } from 'recharts';
+
+export default function TimeTrackerApp() {
+  const [userProfile, setUserProfile] = useState(null);
+  const [profileForm, setProfileForm] = useState({ username: '', photo: null, photoPreview: null });
+  const [tasks, setTasks] = useState([]);
+  const [pausedTasks, setPausedTasks] = useState([]);
+  const [todos, setTodos] = useState([]);
+  const [reminders, setReminders] = useState([]);
+  const [pausedTaskAlert, setPausedTaskAlert] = useState(null);
+  const [currentTask, setCurrentTask] = useState(null);
+  const [taskName, setTaskName] = useState('');
+  const [taskCategory, setTaskCategory] = useState('Work');
+  const [taskDescription, setTaskDescription] = useState('');
+  const [isRunning, setIsRunning] = useState(false);
+  const [elapsedTime, setElapsedTime] = useState(0);
+  const [view, setView] = useState('daily');
+  const [chartType, setChartType] = useState('bar');
+  const [dateRange, setDateRange] = useState({ start: '', end: '' });
+  const [timeRange, setTimeRange] = useState({ start: '00:00', end: '23:59' });
+  const [darkMode, setDarkMode] = useState(false);
+  const [activeTab, setActiveTab] = useState('tracker');
+  const [todoForm, setTodoForm] = useState({ title: '', description: '', category: 'Work' });
+  const [editingTodo, setEditingTodo] = useState(null);
+  const [showReminderForm, setShowReminderForm] = useState(false);
+  const [reminderForm, setReminderForm] = useState({ taskName: '', time: '', date: '', recurring: false });
+  const [notificationPermission, setNotificationPermission] = useState('default');
+
+  const categories = ['Work', 'Meeting', 'Break', 'Learning', 'Personal', 'Other'];
+  const colors = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#6b7280'];
+
+  useEffect(() => {
+    const savedProfile = localStorage.getItem('userProfile');
+    const savedTasks = localStorage.getItem('tasks');
+    const savedPausedTasks = localStorage.getItem('pausedTasks');
+    const savedTodos = localStorage.getItem('todos');
+    const savedReminders = localStorage.getItem('reminders');
+    const savedTheme = localStorage.getItem('darkMode');
+    
+    if (savedProfile) setUserProfile(JSON.parse(savedProfile));
+    if (savedTasks) setTasks(JSON.parse(savedTasks));
+    if (savedPausedTasks) setPausedTasks(JSON.parse(savedPausedTasks));
+    if (savedTodos) setTodos(JSON.parse(savedTodos));
+    if (savedReminders) setReminders(JSON.parse(savedReminders));
+    if (savedTheme) setDarkMode(savedTheme === 'true');
+
+    if (typeof Notification !== 'undefined') {
+      setNotificationPermission(Notification.permission);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tasks.length > 0) localStorage.setItem('tasks', JSON.stringify(tasks));
+  }, [tasks]);
+
+  useEffect(() => {
+    if (pausedTasks.length > 0) localStorage.setItem('pausedTasks', JSON.stringify(pausedTasks));
+  }, [pausedTasks]);
+
+  useEffect(() => {
+    if (todos.length > 0) localStorage.setItem('todos', JSON.stringify(todos));
+  }, [todos]);
+
+  useEffect(() => {
+    if (reminders.length > 0) localStorage.setItem('reminders', JSON.stringify(reminders));
+  }, [reminders]);
+
+  useEffect(() => {
+    let timer;
+    if (isRunning) {
+      timer = setInterval(() => setElapsedTime(prev => prev + 1), 1000);
+    }
+    return () => clearInterval(timer);
+  }, [isRunning]);
+
+  useEffect(() => {
+    const checkInterval = setInterval(() => {
+      checkPausedTasks();
+      checkReminders();
+    }, 60000);
+    return () => clearInterval(checkInterval);
+  }, [pausedTasks, reminders]);
+
+  const checkPausedTasks = () => {
+    const now = new Date();
+    const fourHours = 4 * 60 * 60 * 1000;
+    pausedTasks.forEach(task => {
+      if (!task.alerted && (now - new Date(task.pausedAt)) >= fourHours) {
+        showNotification('⏸️ Paused Task Reminder', `Task "${task.name}" has been paused for 4+ hours`);
+        setPausedTaskAlert(task);
+        setPausedTasks(prev => prev.map(t => t.id === task.id ? { ...t, alerted: true } : t));
+      }
+    });
+  };
+
+  const handlePausedTaskAction = (action, task) => {
+    const now = new Date();
+    if (action === 'ok') {
+      setPausedTaskAlert(null);
+    } else if (action === 'reject') {
+      setTasks([...tasks, { ...task, endTime: now, duration: task.currentDuration, status: 'Rejected', rejectedAt: now.toISOString(), id: Date.now() }]);
+      setPausedTasks(pausedTasks.filter(t => t.id !== task.id));
+      setPausedTaskAlert(null);
+    } else if (action === 'postpone') {
+      setTodos([...todos, {
+        title: task.name,
+        description: `${task.description || ''}\n\n[Auto-postponed on ${now.toLocaleString()}]`,
+        category: task.category,
+        id: Date.now(),
+        completed: false,
+        createdAt: now.toISOString(),
+        autoPostponed: true
+      }]);
+      setPausedTasks(pausedTasks.filter(t => t.id !== task.id));
+      setPausedTaskAlert(null);
+      showNotification('📅 Task Postponed', `"${task.name}" added to to-do list`);
+    }
+  };
+
+  const requestNotificationPermission = async () => {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      setNotificationPermission(await Notification.requestPermission());
+    }
+  };
+
+  const showNotification = (title, body) => {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification(title, { body, icon: '⏰' });
+    }
+  };
+
+  const checkReminders = () => {
+    const now = new Date();
+    reminders.forEach(reminder => {
+      const reminderTime = new Date(`${reminder.date}T${reminder.time}`);
+      if (reminderTime - now <= 60000 && reminderTime - now > 0 && !reminder.notified) {
+        showNotification(`Reminder: ${reminder.taskName}`, `Time to work on: ${reminder.taskName}`);
+        setReminders(prev => prev.map(r => r.id === reminder.id ? { ...r, notified: true } : r));
+      }
+    });
+  };
+
+  const formatTime = (seconds) => {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const startTask = () => {
+    if (!taskName.trim()) return alert('Please enter a task name');
+    const now = new Date();
+    setCurrentTask({ name: taskName, category: taskCategory, description: taskDescription, startTime: now, createdAt: now.toISOString() });
+    setIsRunning(true);
+    setElapsedTime(0);
+  };
+
+  const pauseTask = () => {
+    if (currentTask) {
+      setPausedTasks([...pausedTasks, { ...currentTask, pausedAt: new Date(), currentDuration: elapsedTime, id: Date.now(), alerted: false }]);
+      setCurrentTask(null);
+      setIsRunning(false);
+      setElapsedTime(0);
+      setTaskName('');
+      setTaskDescription('');
+      setTaskCategory('Work');
+    }
+  };
+
+  const resumeTask = (task) => {
+    setPausedTasks(pausedTasks.filter(t => t.id !== task.id));
+    setCurrentTask({ ...task, resumedAt: new Date() });
+    setTaskName(task.name);
+    setTaskCategory(task.category);
+    setTaskDescription(task.description || '');
+    setElapsedTime(task.currentDuration);
+    setIsRunning(true);
+  };
+
+  const stopTask = () => {
+    if (currentTask) {
+      const now = new Date();
+      setTasks([...tasks, { ...currentTask, endTime: now, completedAt: now.toISOString(), duration: elapsedTime, status: 'Completed', id: Date.now() }]);
+      setCurrentTask(null);
+      setIsRunning(false);
+      setElapsedTime(0);
+      setTaskName('');
+      setTaskDescription('');
+    }
+  };
+
+  const bgClass = darkMode ? 'bg-gray-900' : 'bg-gradient-to-br from-slate-50 to-slate-100';
+  const cardBg = darkMode ? 'bg-gray-800' : 'bg-white';
+  const textPrimary = darkMode ? 'text-gray-100' : 'text-slate-800';
+  const textSecondary = darkMode ? 'text-gray-400' : 'text-slate-600';
+  const borderColor = darkMode ? 'border-gray-700' : 'border-slate-200';
+  const inputBg = darkMode ? 'bg-gray-700 border-gray-600 text-gray-100' : 'bg-white border-slate-300';
+
+  if (!userProfile) {
+    return (
+      <div className={`min-h-screen ${bgClass} flex items-center justify-center p-4`}>
+        <div className={`${cardBg} rounded-2xl shadow-2xl p-8 max-w-md w-full`}>
+          <div className="text-center mb-8">
+            <User className={`w-16 h-16 mx-auto mb-4 ${darkMode ? 'text-blue-400' : 'text-blue-600'}`} />
+            <h1 className={`text-3xl font-bold ${textPrimary} mb-2`}>Create Your Profile</h1>
+          </div>
+          <div className="space-y-6">
+            <input
+              type="text"
+              placeholder="Enter your username"
+              value={profileForm.username}
+              onChange={(e) => setProfileForm({...profileForm, username: e.target.value})}
+              className={`w-full px-4 py-3 rounded-lg border ${inputBg} focus:outline-none focus:ring-2 focus:ring-blue-500`}
+            />
+            <div className="flex items-center gap-4">
+              {profileForm.photoPreview && <img src={profileForm.photoPreview} alt="Preview" className="w-20 h-20 rounded-full object-cover" />}
+              <input type="file" accept="image/*" onChange={(e) => {
+                const file = e.target.files[0];
+                if (file) {
+                  const reader = new FileReader();
+                  reader.onloadend = () => setProfileForm({ ...profileForm, photo: reader.result, photoPreview: reader.result });
+                  reader.readAsDataURL(file);
+                }
+              }} className={`flex-1 text-sm ${textSecondary}`} />
+            </div>
+            <button onClick={() => {
+              if (!profileForm.username.trim()) return alert('Please enter a username');
+              const profile = { username: profileForm.username, photo: profileForm.photo, createdAt: new Date().toISOString() };
+              setUserProfile(profile);
+              localStorage.setItem('userProfile', JSON.stringify(profile));
+            }} className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold">Create Profile</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`min-h-screen ${bgClass}`}>
+      {pausedTaskAlert && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className={`${cardBg} rounded-2xl shadow-2xl p-6 max-w-md w-full border-4 border-yellow-500`}>
+            <AlertCircle className="w-16 h-16 mx-auto mb-3 text-yellow-500" />
+            <h2 className={`text-2xl font-bold ${textPrimary} text-center mb-2`}>Paused Task Alert</h2>
+            <p className={`${textSecondary} text-center mb-4`}>"{pausedTaskAlert.name}" paused for 4+ hours</p>
+            <div className="space-y-3">
+              <button onClick={() => handlePausedTaskAction('ok', pausedTaskAlert)} className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold flex items-center justify-center gap-2">
+                <CheckSquare className="w-5 h-5" /> OK - Keep
+              </button>
+              <button onClick={() => handlePausedTaskAction('reject', pausedTaskAlert)} className="w-full py-3 bg-red-600 hover:bg-red-700 text-white rounded-lg font-semibold flex items-center justify-center gap-2">
+                <XCircle className="w-5 h-5" /> Reject - End
+              </button>
+              <button onClick={() => handlePausedTaskAction('postpone', pausedTaskAlert)} className="w-full py-3 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-semibold flex items-center justify-center gap-2">
+                <Calendar className="w-5 h-5" /> Postpone - To-Do
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <header className={`${cardBg} shadow-lg sticky top-0 z-40 border-b ${borderColor}`}>
+        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            {userProfile.photo && <img src={userProfile.photo} alt={userProfile.username} className="w-12 h-12 rounded-full object-cover border-2 border-blue-500" />}
+            <div>
+              <h1 className={`text-2xl font-bold ${textPrimary}`}>{userProfile.username}'s Time Tracker</h1>
+              <select value={activeTab} onChange={(e) => setActiveTab(e.target.value)} className={`px-3 py-1 rounded-lg text-sm ${inputBg} mt-1`}>
+                <option value="tracker">Time Tracker</option>
+                <option value="todo">To-Do List</option>
+                <option value="reminders">Reminders</option>
+              </select>
+            </div>
+          </div>
+          <div className="flex items-center gap-4">
+            <button onClick={() => { setDarkMode(!darkMode); localStorage.setItem('darkMode', (!darkMode).toString()); }} className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700">
+              {darkMode ? <Sun className="w-5 h-5 text-yellow-400" /> : <Moon className="w-5 h-5" />}
+            </button>
+            <div className={`text-xs font-mono ${textSecondary}`}>Copyright@Tarun_KA</div>
+          </div>
+        </div>
+      </header>
+
+      <div className="max-w-7xl mx-auto p-4 md:p-8">
+        {activeTab === 'tracker' && (
+          <div className="space-y-6">
+            <div className="grid md:grid-cols-2 gap-6">
+              <div className={`${cardBg} rounded-xl p-6 shadow-lg border ${borderColor}`}>
+                <h2 className={`text-lg font-semibold ${textPrimary} mb-4`}>Current Task</h2>
+                <input type="text" placeholder="Task name" value={taskName} onChange={(e) => setTaskName(e.target.value)} disabled={isRunning} className={`w-full px-4 py-3 rounded-lg border ${inputBg} mb-3`} />
+                <textarea placeholder="Description" value={taskDescription} onChange={(e) => setTaskDescription(e.target.value)} disabled={isRunning} rows="2" className={`w-full px-4 py-3 rounded-lg border ${inputBg} mb-3`} />
+                <select value={taskCategory} onChange={(e) => setTaskCategory(e.target.value)} disabled={isRunning} className={`w-full px-4 py-3 rounded-lg border ${inputBg} mb-4`}>
+                  {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                </select>
+                <div className={`text-4xl font-bold text-center mb-4 font-mono ${darkMode ? 'text-blue-400' : 'text-blue-600'}`}>{formatTime(elapsedTime)}</div>
+                <div className="flex gap-2">
+                  {!isRunning ? (
+                    <button onClick={startTask} className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold flex items-center justify-center gap-2">
+                      <Play className="w-5 h-5" /> Start
+                    </button>
+                  ) : (
+                    <>
+                      <button onClick={pauseTask} className="flex-1 py-3 bg-yellow-500 hover:bg-yellow-600 text-white rounded-lg font-semibold flex items-center justify-center gap-2">
+                        <Pause className="w-5 h-5" /> Pause
+                      </button>
+                      <button onClick={stopTask} className="flex-1 py-3 bg-red-500 hover:bg-red-600 text-white rounded-lg font-semibold flex items-center justify-center gap-2">
+                        <X className="w-5 h-5" /> Stop
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className={`${cardBg} rounded-xl p-6 shadow-lg border ${borderColor}`}>
+                <h2 className={`text-lg font-semibold ${textPrimary} mb-4`}>Statistics</h2>
+                <div className="space-y-4">
+                  <div className={`${darkMode ? 'bg-gray-700' : 'bg-slate-50'} rounded-lg p-4`}>
+                    <div className={`text-sm ${textSecondary}`}>Tasks Completed</div>
+                    <div className="text-3xl font-bold text-blue-500">{tasks.length}</div>
+                  </div>
+                  <div className={`${darkMode ? 'bg-gray-700' : 'bg-slate-50'} rounded-lg p-4`}>
+                    <div className={`text-sm ${textSecondary}`}>Paused Tasks</div>
+                    <div className="text-3xl font-bold text-yellow-500">{pausedTasks.length}</div>
+                  </div>
+                  <div className={`${darkMode ? 'bg-gray-700' : 'bg-slate-50'} rounded-lg p-4`}>
+                    <div className={`text-sm ${textSecondary}`}>To-Dos</div>
+                    <div className="text-3xl font-bold text-purple-500">{todos.filter(t => t.completed).length}/{todos.length}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {pausedTasks.length > 0 && (
+              <div className={`${cardBg} rounded-xl p-6 shadow-lg border ${borderColor}`}>
+                <h2 className={`text-lg font-semibold ${textPrimary} mb-4`}>Paused Tasks ({pausedTasks.length})</h2>
+                <div className="grid md:grid-cols-2 gap-4">
+                  {pausedTasks.map((task) => (
+                    <div key={task.id} className={`p-4 rounded-lg border ${borderColor} ${darkMode ? 'bg-gray-700' : 'bg-slate-50'}`}>
+                      <h3 className={`font-semibold ${textPrimary}`}>{task.name}</h3>
+                      <p className={`text-sm ${textSecondary} mt-1`}>{task.description || 'No description'}</p>
+                      <div className={`text-2xl font-mono font-bold ${textPrimary} text-center my-3`}>{formatTime(task.currentDuration)}</div>
+                      <div className="flex gap-2">
+                        <button onClick={() => resumeTask(task)} disabled={isRunning} className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold">
+                          <RotateCcw className="w-4 h-4 inline mr-1" /> Resume
+                        </button>
+                        <button onClick={() => setPausedTasks(pausedTasks.filter(t => t.id !== task.id))} className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <p className={`text-xs ${textSecondary} mt-2`}>Paused: {new Date(task.pausedAt).toLocaleString()}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className={`${cardBg} rounded-xl p-6 shadow-lg border ${borderColor}`}>
+              <h2 className={`text-lg font-semibold ${textPrimary} mb-4`}>Task History</h2>
+              {tasks.length === 0 ? (
+                <p className={`text-center py-8 ${textSecondary}`}>No tasks yet</p>
+              ) : (
+                <div className="space-y-2">
+                  {tasks.slice().reverse().map((task) => (
+                    <div key={task.id} className={`p-4 rounded-lg border ${borderColor} hover:bg-gray-50 dark:hover:bg-gray-700`}>
+                      <div className="flex justify-between items-start">
+                        <div>
+                          <h3 className={`font-semibold ${textPrimary}`}>{task.name}</h3>
+                          <p className={`text-sm ${textSecondary}`}>{task.description}</p>
+                          <p className={`text-xs ${textSecondary} mt-2`}>
+                            Created: {task.createdAt ? new Date(task.createdAt).toLocaleString() : 'N/A'}<br />
+                            Completed: {task.completedAt ? new Date(task.completedAt).toLocaleString() : 'N/A'}<br />
+                            Duration: {formatTime(task.duration)} | Status: {task.status}
+                          </p>
+                        </div>
+                        <button onClick={() => setTasks(tasks.filter(t => t.id !== task.id))} className="text-red-500">
+                          <Trash2 className="w-5 h-5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'todo' && (
+          <div className="space-y-6">
+            <div className={`${cardBg} rounded-xl p-6 shadow-lg border ${borderColor}`}>
+              <h2 className={`text-lg font-semibold ${textPrimary} mb-4`}>Add New To-Do</h2>
+              <input type="text" placeholder="To-do title" value={todoForm.title} onChange={(e) => setTodoForm({...todoForm, title: e.target.value})} className={`w-full px-4 py-3 rounded-lg border ${inputBg} mb-3`} />
+              <textarea placeholder="Description" value={todoForm.description} onChange={(e) => setTodoForm({...todoForm, description: e.target.value})} rows="2" className={`w-full px-4 py-3 rounded-lg border ${inputBg} mb-3`} />
+              <div className="flex gap-3">
+                <select value={todoForm.category} onChange={(e) => setTodoForm({...todoForm, category: e.target.value})} className={`flex-1 px-4 py-3 rounded-lg border ${inputBg}`}>
+                  {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                </select>
+                <button onClick={() => {
+                  if (!todoForm.title.trim()) return alert('Enter title');
+                  setTodos([...todos, { ...todoForm, id: Date.now(), completed: false, createdAt: new Date().toISOString(), completedAt: null }]);
+                  setTodoForm({ title: '', description: '', category: 'Work' });
+                }} className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold">Add</button>
+              </div>
+            </div>
+
+            <div className={`${cardBg} rounded-xl p-6 shadow-lg border ${borderColor}`}>
+              <h2 className={`text-lg font-semibold ${textPrimary} mb-4`}>To-Do List</h2>
+              {todos.length === 0 ? (
+                <p className={`text-center py-8 ${textSecondary}`}>No to-dos yet</p>
+              ) : (
+                <div className="space-y-3">
+                  {todos.map((todo) => (
+                    <div key={todo.id} className={`p-4 rounded-lg border ${borderColor} ${todo.completed ? 'opacity-60' : ''}`}>
+                      <div className="flex items-start gap-3">
+                        <button onClick={() => setTodos(todos.map(t => t.id === todo.id ? { ...t, completed: !t.completed, completedAt: !t.completed ? new Date().toISOString() : null } : t))}>
+                          {todo.completed ? <CheckSquare className="w-6 h-6 text-green-500" /> : <Square className="w-6 h-6 text-gray-400" />}
+                        </button>
+                        <div className="flex-1">
+                          <h3 className={`font-semibold ${textPrimary} ${todo.completed ? 'line-through' : ''}`}>{todo.title}</h3>
+                          <p className={`text-sm ${textSecondary} mt-1`}>{todo.description}</p>
+                          <p className={`text-xs ${textSecondary} mt-2`}>
+                            Created: {new Date(todo.createdAt).toLocaleString()}
+                            {todo.completedAt && ` | Completed: ${new Date(todo.completedAt).toLocaleString()}`}
+                            {todo.autoPostponed && <span className="ml-2 text-purple-500">📅 Auto-postponed</span>}
+                          </p>
+                        </div>
+                        <button onClick={() => setTodos(todos.filter(t => t.id !== todo.id))} className="text-red-500">
+                          <Trash2 className="w-5 h-5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'reminders' && (
+          <div className={`${cardBg} rounded-xl p-6 shadow-lg border ${borderColor}`}>
+            <div className="flex justify-between items-center mb-4">
+              <h2 className={`text-lg font-semibold ${textPrimary}`}>Reminders</h2>
+              <button onClick={() => setShowReminderForm(!showReminderForm)} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold">
+                <Bell className="w-4 h-4 inline mr-2" /> New
+              </button>
+            </div>
+
+            {notificationPermission !== 'granted' && (
+              <div className="mb-4 p-4 rounded-lg bg-yellow-50 dark:bg-yellow-900/30 border border-yellow-200 dark:border-yellow-700">
+                <p className="text-sm font-semibold">Enable Notifications</p>
+                <button onClick={requestNotificationPermission} className="mt-2 px-3 py-1 bg-yellow-600 hover:bg-yellow-700 text-white rounded text-xs">Enable</button>
+              </div>
+            )}
+
+            {showReminderForm && (
+              <div className={`mb-6 p-4 rounded-lg border ${borderColor} ${darkMode ? 'bg-gray-700' : 'bg-slate-50'}`}>
+                <input type="text" placeholder="Task name" value={reminderForm.taskName} onChange={(e) => setReminderForm({...reminderForm, taskName: e.target.value})} className={`w-full px-4 py-2 rounded-lg border ${inputBg} mb-3`} />
+                <div className="grid md:grid-cols-2 gap-3 mb-3">
+                  <input type="date" value={reminderForm.date} onChange={(e) => setReminderForm({...reminderForm, date: e.target.value})} className={`w-full px-4 py-2 rounded-lg border ${inputBg}`} />
+                  <input type="time" value={reminderForm.time} onChange={(e) => setReminderForm({...reminderForm, time: e.target.value})} className={`w-full px-4 py-2 rounded-lg border ${inputBg}`} />
+                </div>
+                <label className="flex items-center gap-2 mb-3">
+                  <input type="checkbox" checked={reminderForm.recurring} onChange={(e) => setReminderForm({...reminderForm, recurring: e.target.checked})} className="w-4 h-4" />
+                  <span className={`text-sm ${textPrimary}`}>Repeat daily</span>
+                </label>
+                <div className="flex gap-2">
+                  <button onClick={() => {
+                    if (!reminderForm.taskName.trim() || !reminderForm.time || !reminderForm.date) return alert('Fill all fields');
+                    setReminders([...reminders, { ...reminderForm, id: Date.now(), notified: false, createdAt: new Date().toISOString() }]);
+                    setReminderForm({ taskName: '', time: '', date: '', recurring: false });
+                    setShowReminderForm(false);
+                    requestNotificationPermission();
+                  }} className="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-semibold">Create</button>
+                  <button onClick={() => setShowReminderForm(false)} className="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg font-semibold">Cancel</button>
+                </div>
+              </div>
+            )}
+
+            {reminders.length === 0 ? (
+              <p className={`text-center py-8 ${textSecondary}`}>No reminders set</p>
+            ) : (
+              <div className="space-y-3">
+                {reminders.map((reminder) => (
+                  <div key={reminder.id} className={`p-4 rounded-lg border ${borderColor} hover:bg-gray-50 dark:hover:bg-gray-700`}>
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <h3 className={`font-semibold ${textPrimary}`}>{reminder.taskName}</h3>
+                        <p className={`text-sm ${textSecondary} mt-2`}>
+                          📅 {new Date(reminder.date).toLocaleDateString()}<br />
+                          ⏰ {reminder.time}<br />
+                          🕐 Created: {new Date(reminder.createdAt).toLocaleString()}<br />
+                          {reminder.recurring && <span className="text-blue-500">🔁 Repeats daily</span>}
+                          {reminder.notified && <span className="text-green-500 ml-2">✅ Notified</span>}
+                        </p>
+                      </div>
+                      <button onClick={() => setReminders(reminders.filter(r => r.id !== reminder.id))} className="text-red-500">
+                        <Trash2 className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
     </script>
 </body>
 </html>
